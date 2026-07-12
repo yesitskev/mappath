@@ -747,6 +747,19 @@ class JsonPathTest {
     }
 
     @Test
+    fun `set accepts bracket notation for properties and indices`() {
+      val data = mutableMapOf<String, Any>(
+        "user" to mutableMapOf<String, Any>(
+          "roles" to mutableListOf<Any>("admin", "editor"),
+        ),
+      )
+      val previous = data.set("$['user']['roles'][1]", "viewer")
+      val roles = (data["user"] as Map<*, *>)["roles"] as List<*>
+        assertEquals("editor", previous)
+        assertEquals(listOf("admin", "viewer"), roles)
+    }
+
+    @Test
     fun `set throws when an intermediate path is absent`() {
       val data = mutableMapOf<String, Any>("name" to "John")
       try {
@@ -821,6 +834,132 @@ class JsonPathTest {
         assertEquals("apple", previous)
         assertEquals(listOf("apricot", "banana"), fruits)
     }
+
+    @Test
+    fun `add creates missing intermediate maps using bracket notation`() {
+      val data = mutableMapOf<String, Any>()
+      val previous = data.add("$['level1']['level2'].level3", "deep value")
+      val level2 = (data["level1"] as Map<*, *>)["level2"] as Map<*, *>
+        assertNull(previous)
+        assertEquals("deep value", level2["level3"])
+    }
+  }
+
+  @Nested
+  inner class InsertAtPathFunctionTest {
+    @Test
+    fun `insertAtPath builds nested maps from an empty root`() {
+      val data = mutableMapOf<String, Any>()
+      val previous = data.insertAtPath("$.user.address.city", "Portland")
+      val address = (data["user"] as Map<*, *>)["address"] as Map<*, *>
+        assertNull(previous)
+        assertEquals("Portland", address["city"])
+    }
+
+    @Test
+    fun `insertAtPath creates a list from bracket notation when the next step is an index`() {
+      val data = mutableMapOf<String, Any>()
+      val previous = data.insertAtPath("$.store.book[0].title", "Moby Dick")
+      val book = (data["store"] as Map<*, *>)["book"] as List<*>
+        assertNull(previous)
+        assertEquals(1, book.size)
+        assertEquals("Moby Dick", (book[0] as Map<*, *>)["title"])
+    }
+
+    @Test
+    fun `insertAtPath accepts pure bracket notation with quoted property names`() {
+      val data = mutableMapOf<String, Any>()
+      data.insertAtPath("$['store']['book'][0]", "Moby Dick")
+      val book = (data["store"] as Map<*, *>)["book"] as List<*>
+        assertEquals(listOf("Moby Dick"), book)
+    }
+
+    @Test
+    fun `insertAtPath appends to a list at its given index`() {
+      val data = mutableMapOf<String, Any>()
+      data.insertAtPath("$.items[0]", "first")
+      val previous = data.insertAtPath("$.items[1]", "second")
+      val items = data["items"] as List<*>
+        assertNull(previous)
+        assertEquals(listOf("first", "second"), items)
+    }
+
+    @Test
+    fun `insertAtPath puts the first item at index zero regardless of the requested index`() {
+      val data = mutableMapOf<String, Any>()
+      data.insertAtPath("$.items[5]", "only")
+      val items = data["items"] as List<*>
+        assertEquals(listOf("only"), items)
+    }
+
+    @Test
+    fun `insertAtPath replaces an in-bounds list element and returns the previous value`() {
+      val data = mutableMapOf<String, Any>()
+      data.insertAtPath("$.items[0]", "first")
+      data.insertAtPath("$.items[1]", "second")
+      val previous = data.insertAtPath("$.items[0]", "replaced")
+      val items = data["items"] as List<*>
+        assertEquals("first", previous)
+        assertEquals(listOf("replaced", "second"), items)
+    }
+
+    @Test
+    fun `insertAtPath descends into an existing list element to add a sibling property`() {
+      val data = mutableMapOf<String, Any>()
+      data.insertAtPath("$.store.book[0].title", "Moby Dick")
+      data.insertAtPath("$.store.book[0].author", "Melville")
+      val book = (data["store"] as Map<*, *>)["book"] as List<*>
+        assertEquals(1, book.size)
+        assertEquals(mapOf("title" to "Moby Dick", "author" to "Melville"), book[0])
+    }
+
+    @Test
+    fun `insertAtPath builds nested lists of lists from bracket notation`() {
+      val data = mutableMapOf<String, Any>()
+      data.insertAtPath("$.grid[0][0]", "x")
+      val grid = data["grid"] as List<*>
+        assertEquals(listOf(listOf("x")), grid)
+    }
+
+    @Test
+    fun `insertAtPath accepts double-quoted property names in brackets`() {
+      val data = mutableMapOf<String, Any>()
+      data.insertAtPath("$[\"user\"][\"name\"]", "Jane")
+        assertEquals("Jane", (data["user"] as Map<*, *>)["name"])
+    }
+
+    @Test
+    fun `insertAtPath replaces an existing leaf and returns the previous value`() {
+      val data = mutableMapOf<String, Any>(
+        "user" to mutableMapOf<String, Any>("name" to "John"),
+      )
+      val previous = data.insertAtPath("$.user.name", "Jane")
+        assertEquals("John", previous)
+        assertEquals("Jane", (data["user"] as Map<*, *>)["name"])
+    }
+
+    @Test
+    fun `insertAtPath throws when a step traverses a non-container value`() {
+      val data = mutableMapOf<String, Any>("name" to "John")
+      try {
+        data.insertAtPath("$.name.first", "Jane")
+        throw AssertionError("Should have thrown IllegalArgumentException")
+      } catch (e: IllegalArgumentException) {
+          assertTrue(e.message?.contains("non-container") == true)
+      }
+    }
+
+    @Test
+    fun `insertAtPath throws when a given index skips past the append position of a non-empty list`() {
+      val data = mutableMapOf<String, Any>()
+      data.insertAtPath("$.items[0]", "first")
+      try {
+        data.insertAtPath("$.items[5]", "cherry")
+        throw AssertionError("Should have thrown IllegalArgumentException")
+      } catch (e: IllegalArgumentException) {
+          assertTrue(e.message?.contains("only extends a list by appending") == true)
+      }
+    }
   }
 
   @Nested
@@ -870,6 +1009,17 @@ class JsonPathTest {
       val previous = data.delete("$.age")
         assertNull(previous)
         assertEquals("John", data["name"])
+    }
+
+    @Test
+    fun `delete removes an array element addressed with bracket notation`() {
+      val data = mutableMapOf<String, Any>(
+        "fruits" to mutableListOf<Any>("apple", "banana", "cherry"),
+      )
+      val previous = data.delete("$.fruits[1]")
+      val fruits = data["fruits"] as List<*>
+        assertEquals("banana", previous)
+        assertEquals(listOf("apple", "cherry"), fruits)
     }
 
     @Test
