@@ -166,6 +166,40 @@ fun MutableMap<String, Any>.add(@Language("JsonPath") path: String, value: Any):
   addMutating(this, path, value)
 
 /**
+ * Inserts [value] at [path] in this map, mutating it in place and creating every missing container
+ * along the way. Where [add] only fills in missing [MutableMap]s, `insertAtPath` also builds
+ * [MutableList]s, so a path can be materialised from an empty map.
+ *
+ * Both dot and bracket notation are accepted and may be mixed: `$.store.book[0].title` and
+ * `$['store']['book'][0]` navigate the same way. A missing intermediate is created as a
+ * [MutableList] when the following step is a non-negative index (e.g. `[0]`), otherwise as a
+ * [MutableMap].
+ *
+ * List indices follow a "first item goes first" rule: the very first element added to a list lands
+ * at index `0` regardless of the requested index, and thereafter the requested index is honoured as
+ * long as it points inside the list or at its append slot — a larger index throws rather than
+ * padding with gaps. Any existing container traversed must be mutable; a step that lands on an
+ * existing non-container value is an error, since a structure cannot be created through it.
+ *
+ * ```kotlin
+ * val data = mutableMapOf<String, Any>()
+ * data.insertAtPath("$.store.book[0].title", "Moby Dick")
+ * // data == {"store": {"book": [{"title": "Moby Dick"}]}}
+ *
+ * data.insertAtPath("$.store.book[1].title", "Ulysses")   // appends the second book
+ * ```
+ *
+ * @param path The JsonPath expression indicating where to store [value].
+ * @param value The value to store.
+ * @return The previous value at [path], or `null` if nothing was there before (including when the
+ *   leaf appends a new list element).
+ * @throws IllegalArgumentException If a step traverses a non-container value, or a list index is not
+ *   a number, negative, or beyond the append position of a non-empty list.
+ */
+fun MutableMap<String, Any>.insertAtPath(@Language("JsonPath") path: String, value: Any): Any? =
+  insertMutating(this, path, value)
+
+/**
  * Removes the value at [path] from this map, mutating it in place. Behaves like
  * [MutableMap.remove]: if the leaf key is present it is removed and its previous value returned;
  * if absent the call is a no-op and returns `null`.
