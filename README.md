@@ -16,7 +16,7 @@ Add the dependency to your `build.gradle.kts`:
 
 ```kotlin
 dependencies {
-  implementation("io.github.yesitskev:mappath:1.1.0")
+  implementation("io.github.yesitskev:mappath:1.3.0")
 }
 ```
 
