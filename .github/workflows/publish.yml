@@ -82,8 +82,8 @@ jobs:
           set -euo pipefail
           args=()
           if [[ "$EVENT_NAME" == "release" ]]; then
-            # Strip a leading 'v' from the tag if present (e.g. v1.2.3 -> 1.2.3).
-            version="${RELEASE_TAG#v}"
+            # Strip a leading 'v' or 'V' from the tag if present (e.g. v1.2.3 -> 1.2.3).
+            version="${RELEASE_TAG#[vV]}"
             echo "Publishing version: ${version}"
             args+=("-Pversion=${version}")
           else
