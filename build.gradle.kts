@@ -1,11 +1,10 @@
 import com.vanniktech.maven.publish.JavadocJar
 import com.vanniktech.maven.publish.KotlinJvm
-import com.vanniktech.maven.publish.SonatypeHost
 
 plugins {
-    kotlin("jvm") version "2.4.10"
+    kotlin("jvm") version "2.4.21"
     id("org.jetbrains.dokka") version "2.3.1"
-    id("com.vanniktech.maven.publish") version "0.30.0"
+    id("com.vanniktech.maven.publish") version "0.37.0"
 }
 
 group = "io.github.yesitskev"
@@ -16,6 +15,16 @@ repositories {
 
 dependencies {
     testImplementation(kotlin("test"))
+}
+
+// The Kotlin Gradle plugin pins Bouncy Castle 1.84, which has known vulnerabilities fixed in 1.85.
+// This only affects build tooling and can be removed once Kotlin ships a patched version.
+configurations.named { it == "kotlinBouncyCastleConfiguration" }.configureEach {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "org.bouncycastle") {
+            useVersion("1.87")
+        }
+    }
 }
 
 kotlin {
@@ -37,7 +46,7 @@ dokka {
 }
 
 mavenPublishing {
-    publishToMavenCentral(SonatypeHost.CENTRAL_PORTAL, automaticRelease = true)
+    publishToMavenCentral(automaticRelease = true)
     signAllPublications()
 
     configure(KotlinJvm(javadocJar = JavadocJar.Dokka("dokkaGeneratePublicationHtml"), sourcesJar = true))

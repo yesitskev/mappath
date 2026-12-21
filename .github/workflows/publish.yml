@@ -4,6 +4,14 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Sign and check credentials without uploading anything. Untick to publish the gradle.properties version for real.
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
 
 jobs:
   publish-maven-central:
@@ -11,18 +19,57 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
+
+      # Signs with the real key into a throwaway local repository, then checks the signatures against the public key
+      # and the Maven Central login with a read-only request. Nothing is uploaded.
+      - name: Dry run
+        if: ${{ inputs.dry_run }}
+        env:
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.SIGNING_KEY_ID }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          set -euo pipefail
+          repo="${RUNNER_TEMP}/dry-run-repository"
+          export GNUPGHOME="${RUNNER_TEMP}/dry-run-gnupg"
+          mkdir -p -m 700 "$GNUPGHOME"
+
+          ./gradlew publishToMavenLocal -Pversion=0.0.0-dry-run "-Dmaven.repo.local=${repo}" --stacktrace
+
+          artifacts="${repo}/io/github/yesitskev/mappath/0.0.0-dry-run"
+          key_id="$(gpg --list-packets "${artifacts}/mappath-0.0.0-dry-run.pom.asc" | sed -nE 's/.*keyid ([0-9A-F]{16}).*/\1/p')"
+          curl -fsS --retry 3 --max-time 30 "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x${key_id}" | gpg --batch --import
+
+          for artifact in .pom .module .jar -sources.jar -javadoc.jar; do
+            file="${artifacts}/mappath-0.0.0-dry-run${artifact}"
+            gpg --batch --verify "${file}.asc" "$file"
+          done
+          echo "Signing works: all artifacts verified against public key ${key_id}." | tee -a "$GITHUB_STEP_SUMMARY"
+
+          token="$(printf '%s:%s' "$CENTRAL_USERNAME" "$CENTRAL_PASSWORD" | base64 | tr -d '\n')"
+          echo "::add-mask::${token}"
+          status="$(printf 'Authorization: Bearer %s' "$token" | curl -sS --retry 3 --max-time 30 -o /dev/null -w '%{http_code}' -H @- \
+            'https://central.sonatype.com/api/v1/publisher/published?namespace=io.github.yesitskev&name=mappath&version=1.2.0')"
+          if [[ "$status" != 200 ]]; then
+            echo "::error::Maven Central login check returned HTTP ${status}."
+            exit 1
+          fi
+          echo "Maven Central accepted the login. Nothing was uploaded." | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Publish mappath to Maven Central
+        if: ${{ !inputs.dry_run }}
         env:
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
@@ -35,8 +82,8 @@ jobs:
           set -euo pipefail
           args=()
           if [[ "$EVENT_NAME" == "release" ]]; then
-            # Strip a leading 'v' from the tag if present (e.g. v1.2.3 -> 1.2.3).
-            version="${RELEASE_TAG#v}"
+            # Strip a leading 'v' or 'V' from the tag if present (e.g. v1.2.3 -> 1.2.3).
+            version="${RELEASE_TAG#[vV]}"
             echo "Publishing version: ${version}"
             args+=("-Pversion=${version}")
           else
